@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -10,7 +11,8 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from . import __version__
-from .decoding import greedy_decode, speculative_decode
+from .config import load_settings
+from .decoding import greedy_decode, speculative_decode_async
 from .models import (
     BOS_ID,
     DRAFT_FILE,
@@ -38,6 +40,12 @@ async def lifespan(app: FastAPI):
     app.state.draft, app.state.target = load_models(
         Path(weights_dir) if weights_dir else None
     )
+    app.state.settings = load_settings()
+    # Process-wide pool of draft slots: bounds how many draft calls may run
+    # concurrently in this process (one slot spent per decoding round).
+    app.state.draft_semaphore = asyncio.Semaphore(
+        app.state.settings.max_concurrent_drafts
+    )
     yield
 
 
@@ -48,7 +56,10 @@ app = FastAPI(
         "Draft model proposes a continuation; the target model verifies "
         "multiple positions per round with a single batched NumPy call. "
         "Output is identical to token-by-token greedy decoding with the "
-        "target model."
+        "target model.  Draft calls are bounded per round by a wait limit "
+        "and per process by a concurrency cap; rounds that cannot draft "
+        "in time fall back to one greedy target token, so completion "
+        "always continues."
     ),
     lifespan=lifespan,
 )
@@ -87,15 +98,21 @@ def models_info() -> ModelsInfoResponse:
 
 
 @app.post("/v1/speculative-decode", response_model=SpeculativeDecodeResponse)
-def speculative_decode_endpoint(
+async def speculative_decode_endpoint(
     req: SpeculativeDecodeRequest,
 ) -> SpeculativeDecodeResponse:
-    result = speculative_decode(
+    timeout_ms = req.draft_timeout_ms
+    if timeout_ms is None:
+        timeout_ms = app.state.settings.draft_timeout_ms
+    result = await speculative_decode_async(
         app.state.draft,
         app.state.target,
         req.prompt_token_ids,
         req.max_new_tokens,
         req.max_positions_per_round,
+        draft_timeout_s=timeout_ms / 1000.0,
+        draft_semaphore=app.state.draft_semaphore,
+        draft_latency_s=req.simulated_draft_latency_ms / 1000.0,
     )
     return SpeculativeDecodeResponse(
         token_ids=result.token_ids,

@@ -1,11 +1,18 @@
 services:
   api:
     build: .
-    image: speculative-decode-trial:0.1.0
+    image: speculative-decode-trial:0.2.0
     ports:
       - "8000:8000"
     environment:
       WEIGHTS_DIR: /srv/weights
+      # Default per-round wait limit for draft candidates (ms); a request
+      # may override it with its own draft_timeout_ms.
+      DRAFT_TIMEOUT_MS: "1000"
+      # Process-wide cap on concurrent draft calls.  Set to 1 here so the
+      # quota-exhaustion fallback is easy to reproduce with two concurrent
+      # requests (see scripts/demo_slow_draft.sh); raise it for real loads.
+      MAX_CONCURRENT_DRAFTS: "1"
     healthcheck:
       test:
         - CMD

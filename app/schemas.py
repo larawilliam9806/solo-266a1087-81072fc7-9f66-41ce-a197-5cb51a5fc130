@@ -29,6 +29,22 @@ class SpeculativeDecodeRequest(BaseModel):
         ..., ge=1, le=64,
         description="max candidate positions verified per round (gamma)",
     )
+    draft_timeout_ms: float | None = Field(
+        default=None, ge=1, le=600_000,
+        description=(
+            "per-round wait limit for draft candidates, in milliseconds; "
+            "rounds whose draft call overruns are aborted and fall back to "
+            "one greedy target token.  Defaults to the server's "
+            "DRAFT_TIMEOUT_MS setting."
+        ),
+    )
+    simulated_draft_latency_ms: float = Field(
+        default=0, ge=0, le=600_000,
+        description=(
+            "testing/demo aid: artificial latency injected into every "
+            "draft call, in milliseconds"
+        ),
+    )
 
     _valid_ids = field_validator("prompt_token_ids")(_check_token_ids)
 
@@ -46,6 +62,7 @@ class RoundTraceOut(BaseModel):
     num_accepted: int
     appended_token_ids: list[int]
     verified_positions: int
+    draft_status: Literal["ok", "timeout", "quota_exhausted"]
 
 
 class SpeculativeDecodeResponse(BaseModel):
